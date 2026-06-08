@@ -433,17 +433,36 @@ code {
   color: #fca5a5;
 }
 
-/* ============ 状态栏 ============ */
+/* 状态栏 */
 .status-bar {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 14px;
-  border-top: 1px solid var(--border-subtle);
-  font-size: 10.5px;
-  color: var(--text-tertiary);
-  background: linear-gradient(0deg, rgba(0,0,0,0.2) 0%, transparent 100%);
-  letter-spacing: -0.005em;
+  gap: 12px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border-primary);
+  font-size: 12px;
+  color: var(--text-secondary);
+  background: var(--bg-secondary);
+}
+
+.lang-btn {
+  margin-left: auto;
+  padding: 4px 10px;
+  border: 1px solid var(--border-secondary);
+  border-radius: 6px;
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.lang-btn:hover {
+  background: var(--accent-teal);
+  color: white;
+  border-color: var(--accent-teal);
+  transform: translateY(-1px);
 }
 
 .status-dot-live {

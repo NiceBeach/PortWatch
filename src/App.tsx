@@ -15,6 +15,89 @@ interface PortInfo {
   cwd: string | null;
 }
 
+interface ProcessDetails {
+  cwd: string | null;
+}
+
+interface DetailState {
+  cwd: string | null;
+  status: "loading" | "loaded" | "error";
+}
+
+// 翻译配置
+const translations = {
+  zh: {
+    searchPlaceholder: "搜索端口、进程名、App 或 PID...",
+    port: "端口",
+    process: "进程",
+    pid: "PID",
+    protocol: "协议",
+    user: "用户",
+    appPath: "App 路径",
+    workingDir: "工作目录",
+    fullCommand: "完整命令",
+    noPermission: "无法读取",
+    terminate: "终止",
+    copyPid: "复制 PID",
+    copyKillCmd: "复制 kill 命令",
+    copyPath: "复制路径",
+    copyHintPid: "PID 已复制",
+    copyHintCmd: "命令已复制",
+    copyHintPath: "路径已复制",
+    portOccupied: "个端口被占用",
+    live: "实时",
+    scanning: "扫描中...",
+    noPorts: "无监听端口",
+    noMatch: "未找到匹配的端口",
+    loadingDetail: "加载中...",
+    detailLoadFailed: "加载失败",
+    confirmTitle: "确认终止进程",
+    confirmBody: "即将终止：\n占用端口：",
+    cancel: "取消",
+    gracefulTerm: "优雅终止 (SIGTERM)",
+    forceKill: "强制终止 (SIGKILL)",
+    processExited: "进程已退出",
+    noPermissionKill: "权限不足，无法终止进程",
+    openInFinder: "点击在 Finder 中打开",
+  },
+  en: {
+    searchPlaceholder: "Search port, process, App or PID...",
+    port: "Port",
+    process: "Process",
+    pid: "PID",
+    protocol: "Protocol",
+    user: "User",
+    appPath: "App Path",
+    workingDir: "Working Dir",
+    fullCommand: "Full Command",
+    noPermission: "Unavailable",
+    terminate: "Kill",
+    copyPid: "Copy PID",
+    copyKillCmd: "Copy kill cmd",
+    copyPath: "Copy path",
+    copyHintPid: "PID copied",
+    copyHintCmd: "Command copied",
+    copyHintPath: "Path copied",
+    portOccupied: "ports in use",
+    live: "live",
+    scanning: "Scanning...",
+    noPorts: "No listening ports",
+    noMatch: "No matching ports",
+    loadingDetail: "Loading...",
+    detailLoadFailed: "Load failed",
+    confirmTitle: "Confirm Kill Process",
+    confirmBody: "About to kill:\nPort:",
+    cancel: "Cancel",
+    gracefulTerm: "Graceful (SIGTERM)",
+    forceKill: "Force (SIGKILL)",
+    processExited: "Process exited",
+    noPermissionKill: "Permission denied",
+    openInFinder: "Click to open in Finder",
+  }
+};
+
+type Lang = "zh" | "en";
+
 const PORT_LABELS: Record<number, { label: string; color: string }> = {
   // 开发端口 → accent teal
   3000: { label: "dev", color: "#14b8a6" },
@@ -78,8 +161,13 @@ function App() {
   const [confirmKill, setConfirmKill] = useState<PortInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copiedHint, setCopiedHint] = useState<string | null>(null);
+  const [detailsByPid, setDetailsByPid] = useState<Record<number, DetailState>>({});
+  const [lang, setLang] = useState<Lang>("zh");
+  
+  const t = translations[lang];
 
   const loadPorts = useCallback(async () => {
+    setLoading(true);
     try {
       const result = await invoke<PortInfo[]>("scan_ports");
       setPorts(result);
@@ -96,6 +184,41 @@ function App() {
     const interval = setInterval(loadPorts, 3000);
     return () => clearInterval(interval);
   }, [loadPorts]);
+
+  useEffect(() => {
+    if (expandedPid === null) return;
+
+    const detail = detailsByPid[expandedPid];
+    if (detail?.status === "loading" || detail?.status === "loaded") return;
+
+    let cancelled = false;
+
+    setDetailsByPid((prev) => ({
+      ...prev,
+      [expandedPid]: { cwd: null, status: "loading" },
+    }));
+
+    invoke<ProcessDetails>("get_process_details", { pid: expandedPid })
+      .then((result) => {
+        if (cancelled) return;
+        setDetailsByPid((prev) => ({
+          ...prev,
+          [expandedPid]: { cwd: result.cwd, status: "loaded" },
+        }));
+      })
+      .catch((e: any) => {
+        if (cancelled) return;
+        setError(String(e));
+        setDetailsByPid((prev) => ({
+          ...prev,
+          [expandedPid]: { cwd: null, status: "error" },
+        }));
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [expandedPid, detailsByPid]);
 
   const filtered = useMemo(() => {
     if (!search.trim()) return ports;
@@ -114,9 +237,30 @@ function App() {
     try {
       await invoke("kill_process", { pid: port.pid, force });
       setConfirmKill(null);
+      // 乐观更新：立即从列表移除
+      setPorts(prev => prev.filter(p => p.pid !== port.pid));
+      setDetailsByPid(prev => {
+        const next = { ...prev };
+        delete next[port.pid];
+        return next;
+      });
+      // 然后后台刷新确保同步
       setTimeout(loadPorts, 500);
+      setTimeout(loadPorts, 1500);
     } catch (e: any) {
-      setError(String(e));
+      const errorMsg = String(e);
+      if (errorMsg.includes("已退出")) {
+        // 进程已退出，直接从列表移除
+        setPorts(prev => prev.filter(p => p.pid !== port.pid));
+        setDetailsByPid(prev => {
+          const next = { ...prev };
+          delete next[port.pid];
+          return next;
+        });
+        setConfirmKill(null);
+      } else {
+        setError(errorMsg);
+      }
     }
   };
 
@@ -166,7 +310,7 @@ function App() {
         <span className="search-icon">⌕</span>
         <input
           type="text"
-          placeholder="搜索端口、进程名、App 或 PID..."
+          placeholder={t.searchPlaceholder}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           autoFocus
@@ -183,17 +327,19 @@ function App() {
         {loading && ports.length === 0 ? (
           <div className="empty-state">
             <div className="spinner"></div>
-            <div>扫描中...</div>
+            <div>{t.scanning}</div>
           </div>
         ) : filtered.length === 0 ? (
           <div className="empty-state">
             <div style={{ fontSize: 32, opacity: 0.3 }}>∅</div>
-            <div>{search ? "未找到匹配的端口" : "无监听端口"}</div>
+            <div>{search ? t.noMatch : t.noPorts}</div>
           </div>
         ) : (
           filtered.map((p) => {
             const isExpanded = expandedPid === p.pid;
             const label = PORT_LABELS[p.port];
+            const detail = detailsByPid[p.pid];
+            const cwd = detail?.status === "loaded" ? detail.cwd : null;
             return (
               <div key={`${p.port}-${p.pid}`} className={`port-item ${isExpanded ? "expanded" : ""}`}>
                 {/* 主行 */}
@@ -236,10 +382,10 @@ function App() {
                         e.stopPropagation();
                         setConfirmKill(p);
                       }}
-                      title="终止进程"
+                      title={t.terminate}
                     >
                       <span className="kill-icon">✕</span>
-                      <span className="kill-label">终止</span>
+                      <span className="kill-label">{t.terminate}</span>
                     </button>
                     <span className={`chevron ${isExpanded ? "open" : ""}`}>›</span>
                   </div>
@@ -249,52 +395,55 @@ function App() {
                 {isExpanded && (
                   <div className="port-detail">
                     <div className="detail-row">
-                      <span className="detail-label">协议</span>
+                      <span className="detail-label">{t.protocol}</span>
                       <span className="detail-value">{p.protocol}</span>
                     </div>
                     <div className="detail-row">
-                      <span className="detail-label">用户</span>
+                      <span className="detail-label">{t.user}</span>
                       <span className="detail-value">{p.user || "—"}</span>
                     </div>
                     {p.app_path && (
                       <div className="detail-row">
-                        <span className="detail-label">App 路径</span>
-                        <span className="detail-value detail-clickable" onClick={() => handleOpenCwd(p.app_path!)} title="点击在 Finder 中显示">
+                        <span className="detail-label">{t.appPath}</span>
+                        <span className="detail-value detail-clickable" onClick={() => handleOpenCwd(p.app_path!)} title={t.openInFinder}>
                           {simplifyPath(p.app_path)}
                         </span>
                       </div>
                     )}
                     <div className="detail-row">
-                      <span className="detail-label">工作目录</span>
-                      {p.cwd ? (
-                        <span className="detail-value detail-clickable" onClick={() => handleOpenCwd(p.cwd!)} title="点击在 Finder 中打开">
-                          {simplifyPath(p.cwd)}
+                      <span className="detail-label">{t.workingDir}</span>
+                      {detail?.status === "loading" ? (
+                        <span className="detail-value detail-muted">{t.loadingDetail}</span>
+                      ) : detail?.status === "error" ? (
+                        <span className="detail-value detail-muted">{t.detailLoadFailed}</span>
+                      ) : cwd ? (
+                        <span className="detail-value detail-clickable" onClick={() => handleOpenCwd(cwd)} title={t.openInFinder}>
+                          {simplifyPath(cwd)}
                           <span className="open-folder-icon"> ↗</span>
                         </span>
                       ) : (
-                        <span className="detail-value detail-muted">无权限读取</span>
+                        <span className="detail-value detail-muted">{t.noPermission}</span>
                       )}
                     </div>
                     {p.command && (
                       <div className="detail-row detail-row-col">
-                        <span className="detail-label">完整命令</span>
+                        <span className="detail-label">{t.fullCommand}</span>
                         <div className="detail-command" title={p.command}>
                           {p.command}
                         </div>
                       </div>
                     )}
 
-                    {/* 次要操作 */}
                     <div className="detail-actions">
-                      <button className="action-btn" onClick={() => handleCopy(String(p.pid), "PID 已复制")}>
-                        复制 PID
+                      <button className="action-btn" onClick={() => handleCopy(String(p.pid), t.copyHintPid)}>
+                        {t.copyPid}
                       </button>
-                      <button className="action-btn" onClick={() => handleCopy(`kill -9 ${p.pid}`, "命令已复制")}>
-                        复制 kill 命令
+                      <button className="action-btn" onClick={() => handleCopy(`kill -9 ${p.pid}`, t.copyHintCmd)}>
+                        {t.copyKillCmd}
                       </button>
-                      {p.cwd && (
-                        <button className="action-btn" onClick={() => handleCopy(p.cwd!, "路径已复制")}>
-                          复制路径
+                      {cwd && (
+                        <button className="action-btn" onClick={() => handleCopy(cwd, t.copyHintPath)}>
+                          {t.copyPath}
                         </button>
                       )}
                     </div>
@@ -308,31 +457,38 @@ function App() {
 
       {/* 状态栏 */}
       <div className="status-bar">
-        <span>{ports.length} 个端口被占用</span>
+        <span>{ports.length} {t.portOccupied}</span>
         {copiedHint && <span className="copied-hint">✓ {copiedHint}</span>}
+        <button 
+          className="lang-btn" 
+          onClick={() => setLang(lang === "zh" ? "en" : "zh")}
+          title="切换语言"
+        >
+          {lang === "zh" ? "EN" : "中"}
+        </button>
         <span className="status-dot-live"></span>
-        <span style={{ color: "var(--text-quaternary)" }}>实时</span>
+        <span style={{ color: "var(--text-quaternary)" }}>{t.live}</span>
       </div>
 
       {/* 确认弹窗 */}
       {confirmKill && (
         <div className="modal-overlay" onClick={() => setConfirmKill(null)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-title">⚠️ 确认终止进程</div>
+            <div className="modal-title">⚠️ {t.confirmTitle}</div>
             <div className="modal-body">
-              即将终止：<br />
+              {lang === "zh" ? "即将终止：" : "About to kill:"}<br />
               <code>{confirmKill.app_name || confirmKill.process_name}</code> (PID {confirmKill.pid})<br />
-              占用端口：<code>{confirmKill.port}</code>
+              {lang === "zh" ? "占用端口：" : "Port:"}<code>{confirmKill.port}</code>
             </div>
             <div className="modal-actions">
               <button className="action-btn" onClick={() => setConfirmKill(null)}>
-                取消
+                {t.cancel}
               </button>
               <button className="action-btn" onClick={() => handleKill(confirmKill, false)}>
-                优雅终止 (SIGTERM)
+                {t.gracefulTerm}
               </button>
               <button className="action-btn danger" onClick={() => handleKill(confirmKill, true)}>
-                强制终止 (SIGKILL)
+                {t.forceKill}
               </button>
             </div>
           </div>
