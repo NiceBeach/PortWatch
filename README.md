@@ -17,7 +17,7 @@
 
 ### 方式 1：DMG 安装（推荐）
 
-下载 [最新版 DMG](https://github.com/你的用户名/PortWatch/releases/latest)，双击安装。
+下载 [最新版 DMG](https://github.com/NiceBeach/PortWatch/releases/latest)，双击安装。
 
 ### 方式 2：ZIP 解压
 
